@@ -1,0 +1,78 @@
+min_version = "2026.8.2"
+
+[settings]
+minimum_release_age = "7d"
+
+[env]
+TURBO_TELEMETRY_DISABLED = "1"
+
+[tools]
+node = "24.18.1"
+pnpm = "11.19.0"
+actionlint = "1.7.12"
+"github:mizchi/similarity" = { version = "0.5.0", exe = "similarity-ts" }
+"github:O6lvl4/codopsy" = "2.0.1"
+
+[tasks.install]
+description = "Lockfile どおりに依存をインストールする"
+run = "pnpm install --frozen-lockfile 1>&2"
+
+[tasks.check]
+description = "全ゲートの入口"
+depends = [
+  "lint",
+  "fmt",
+  "typecheck",
+  "test",
+  "knip",
+  "similarity",
+  "check:complexity",
+  "check:secrets",
+  "test:policy",
+  "check:workflows",
+]
+
+[tasks.lint]
+description = "oxlint + oxlint-tsgolint によるリポジトリ全体の静的診断"
+run = "pnpm exec oxlint --type-aware ."
+
+[tasks.fmt]
+description = "oxfmt のフォーマット検査"
+run = "pnpm exec oxfmt --check ."
+
+[tasks.typecheck]
+description = "各ワークスペースパッケージの型検査"
+run = "pnpm exec turbo run typecheck"
+
+[tasks.test]
+description = "各ワークスペースパッケージのテスト"
+run = "pnpm exec turbo run test"
+
+[tasks.knip]
+description = "未使用 export・未使用依存の検出"
+run = "pnpm exec knip"
+
+[tasks.similarity]
+description = "AST 類似度による重複検出"
+run = "similarity-ts . --fail-on-duplicates"
+
+[tasks."check:complexity"]
+description = "codopsy による複雑度・構造ゲート"
+run = "codopsy analyze . --fail-on-warning --fail-on-error"
+
+[tasks."check:secrets"]
+description = "secretlint による secret スキャン"
+run = "pnpm exec secretlint --secretlintignore .gitignore \"**/*\""
+
+[tasks."test:policy"]
+description = "policy-as-test（tests/policy/）の実行"
+run = "pnpm exec vitest run tests/policy"
+
+[tasks."check:workflows"]
+description = "actionlint による GitHub Actions workflow 検査"
+run = "actionlint"
+
+[tasks."viewer:dev"]
+description = "ramune viewer の開発サーバを起動する"
+depends = ["install"]
+run = "pnpm --filter @ramune/viewer run dev"

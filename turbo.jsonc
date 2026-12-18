@@ -1,0 +1,21 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "remoteCache": {
+    "enabled": false,
+  },
+  "globalDependencies": ["tsconfig.json"],
+  "tasks": {
+    "typecheck": {
+      "dependsOn": ["^build"],
+      "outputs": [],
+    },
+    "test": {
+      "dependsOn": ["build"],
+      "outputs": [],
+    },
+    "build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**"],
+    },
+  },
+}

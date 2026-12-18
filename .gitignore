@@ -1,0 +1,11 @@
+node_modules/
+dist/
+build/
+*.tsbuildinfo
+coverage/
+.DS_Store
+*.swp
+.pnpm-store/
+.turbo/
+codopsy-report.json
+.ramune/

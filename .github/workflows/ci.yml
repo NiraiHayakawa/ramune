@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-gate:
+    name: dependency-gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: mise install
+        uses: jdx/mise-action@3c2e0cf82a5b2e5249f0d3635a4d83d0ae861518 # v4.2.5
+
+      - name: pnpm install(frozen-lockfile)
+        run: pnpm install --frozen-lockfile
+
+  checks:
+    name: mise run ${{ matrix.task }}
+    needs: dependency-gate
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        task:
+          - lint
+          - fmt
+          - typecheck
+          - test
+          - knip
+          - similarity
+          - "check:complexity"
+          - "check:secrets"
+          - "test:policy"
+          - "check:workflows"
+    steps:
+      - name: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: mise install
+        uses: jdx/mise-action@3c2e0cf82a5b2e5249f0d3635a4d83d0ae861518 # v4.2.5
+
+      - name: pnpm install(frozen-lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: mise run ${{ matrix.task }}
+        run: mise run "${{ matrix.task }}"
+
+  ci-required:
+    name: CI required
+    if: always()
+    needs:
+      - dependency-gate
+      - checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: check dependent jobs
+        run: |
+          if [ "${{ needs.dependency-gate.result }}" != "success" ]; then
+            echo "dependency-gate failed: ${{ needs.dependency-gate.result }}" >&2
+            exit 1
+          fi
+          if [ "${{ needs.checks.result }}" != "success" ]; then
+            echo "checks matrix failed: ${{ needs.checks.result }}" >&2
+            exit 1
+          fi
+          echo "all gates passed"

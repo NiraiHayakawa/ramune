@@ -1,0 +1,8 @@
+{
+  "rules": {
+    "unused-import": false,
+    "no-console": false
+  },
+  "skipDirs": ["/tools/oxlint/anti-slop/", "/packages/cli/dist/"],
+  "skipFiles": ["pnpm-lock.yaml"]
+}

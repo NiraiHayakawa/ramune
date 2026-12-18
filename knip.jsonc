@@ -1,0 +1,14 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
+  "workspaces": {
+    "packages/viewer": {
+      "entry": ["src/features/*/index.ts", "src/features/**/*.spec.ts"],
+      "project": ["src/**/*.ts!"],
+    },
+    ".": {
+      "entry": [],
+      "project": ["*.config.ts!"],
+    },
+  },
+  "ignoreDependencies": ["secretlint", "@secretlint/secretlint-rule-preset-recommend", "turbo"],
+}
