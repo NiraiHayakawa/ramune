@@ -9,6 +9,19 @@ Coding Agent の作業を依存関係付きのタスクグラフ（`.ramune/grap
 - `packages/hooks`: Claude Code / Antigravity / Codex CLI 向け PreToolUse hook
 - `packages/mcp-server`: Streamable HTTP 共有 MCP サーバと `ramune.config.json` 読込
 - `packages/viewer`: 読み取り専用タスクグラフビューア
+- `packages/cli`: 単一自己完結型 CLI（`@niraihayakawa/ramune`, bin `ramune`）
+
+## CLI
+
+対象リポジトリで `ramune init` を実行すると、`ramune.config.json`・`.mcp.json`・各クライアントの hook・エージェント定義を生成します。
+
+```sh
+ramune init --verify "mise run check" --port 8642
+ramune serve --port 8642
+ramune status
+ramune viewer --port 4173
+ramune hook <claude|antigravity|codex>
+```
 
 ## 検証
 

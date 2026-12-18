@@ -76,7 +76,7 @@ tools: Bash, Edit, Write, Read, Grep, Glob, Agent, mcp__ramune__ramune_read_grap
 
 ## 権限
 
-- \`ramune_read_graph\` / \`ramune_record_result\` / \`ramune_submit_candidate\` / \`ramune_request_replan\` と \`Bash\` / \`Edit\` / \`Write\` / \`Read\` / \`Grep\` / \`Glob\` が使えます。
+- \`ramune_read_graph\` / \`ramune_record_result\` / \`ramune_submit_candidate\` / \`ramune_request_replan\` と \`Bash\` / \`Edit\` / \`Write\` / \`Read\` / \`Grep\` / \`Glob\` / \`Agent\` が使えます。
 - \`ramune_apply_ops\` や統合工程（merge・canonical への反映）は行いません。
 - \`name: worker\` は hook のロール判定鍵のため変更しないでください。
 
