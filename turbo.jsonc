@@ -6,11 +6,9 @@
   "globalDependencies": ["tsconfig.json"],
   "tasks": {
     "typecheck": {
-      "dependsOn": ["^build"],
       "outputs": [],
     },
     "test": {
-      "dependsOn": ["build"],
       "outputs": [],
     },
     "build": {

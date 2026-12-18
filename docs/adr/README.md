@@ -18,3 +18,4 @@ ramune の技術決定ログ。現行規範は [AGENTS.md](../../AGENTS.md)、�
 | 0012 | [ramune の MCP サーバは spec 2026-07-28 の単一共有 HTTP サーバにする](0012-mcp-v2-shared-http-server.md)                               | 承認済み | 2026-08-24 |
 | 0013 | [Planner の構造操作に並列分岐（insert_parallel_node）を追加する](0013-insert-parallel-node.md)                                         | 承認済み | 2026-08-25 |
 | 0014 | [統合検証コマンドを `ramune.config.json` と `GraphV2.verificationCommand` で設定可能にする](0014-configurable-verification-command.md) | 承認済み | 2026-12-18 |
+| 0015 | [単一自己完結型 CLI パッケージ（`@niraihayakawa/ramune`）で配布する](0015-unified-cli-distribution.md)                                 | 承認済み | 2026-12-18 |

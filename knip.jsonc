@@ -5,6 +5,12 @@
       "entry": ["src/features/*/index.ts", "src/features/**/*.spec.ts"],
       "project": ["src/**/*.ts!"],
     },
+    "packages/cli": {
+      "entry": ["src/cli.ts!", "src/hook.ts!", "src/app.ts!"],
+      "project": ["src/**/*.ts!", "scripts/**/*.ts!", "test/**/*.ts"],
+      // @ramune/viewer is built ahead of packages/cli and copied as static assets by scripts/build.ts.
+      "ignoreDependencies": ["@ramune/viewer"],
+    },
     ".": {
       "entry": [],
       "project": ["*.config.ts!"],

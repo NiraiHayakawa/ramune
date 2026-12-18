@@ -172,3 +172,21 @@ describe("harness-bootstrap: hook の到達先まで含めた import 検査", ()
     expect(violations[0]?.message).toContain('import "zod"');
   });
 });
+
+describe("harness-bootstrap: CLI バンドルの外部依存禁止", () => {
+  it("packages/cli/dist/cli.mjs と dist/hook.mjs は外部パッケージへの import を持たない", () => {
+    expect.hasAssertions();
+    const bundlePaths = [
+      path.join(REPO_ROOT, "packages/cli/dist/cli.mjs"),
+      path.join(REPO_ROOT, "packages/cli/dist/hook.mjs"),
+    ];
+    for (const bundlePath of bundlePaths) {
+      expect(existsSync(bundlePath)).toBe(true);
+    }
+    const sources = bundlePaths.map((bundlePath) => ({
+      path: path.relative(REPO_ROOT, bundlePath),
+      specifiers: extractImportSpecifiers(readFileSync(bundlePath, "utf-8")),
+    }));
+    expect(checkBootstrapSourcesResolveWithoutInstall(sources)).toStrictEqual([]);
+  });
+});

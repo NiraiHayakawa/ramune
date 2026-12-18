@@ -1,0 +1,29 @@
+{
+  "name": "@niraihayakawa/ramune",
+  "version": "0.1.0",
+  "description": "Self-contained CLI for the ramune task graph execution engine",
+  "bin": {
+    "ramune": "./dist/cli.mjs"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "catalog:",
+    "@ramune/graph": "workspace:*",
+    "@ramune/hooks": "workspace:*",
+    "@ramune/mcp-server": "workspace:*",
+    "@ramune/viewer": "workspace:*",
+    "@types/node": "catalog:",
+    "esbuild": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "zod": "catalog:"
+  }
+}

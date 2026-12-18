@@ -40,12 +40,17 @@ run = "pnpm exec oxlint --type-aware ."
 description = "oxfmt のフォーマット検査"
 run = "pnpm exec oxfmt --check ."
 
+[tasks.build]
+description = "各パッケージのビルド（viewer / cli バンドル）"
+run = "pnpm exec turbo run build"
+
 [tasks.typecheck]
 description = "各ワークスペースパッケージの型検査"
 run = "pnpm exec turbo run typecheck"
 
 [tasks.test]
 description = "各ワークスペースパッケージのテスト"
+depends = ["build"]
 run = "pnpm exec turbo run test"
 
 [tasks.knip]
@@ -66,6 +71,7 @@ run = "pnpm exec secretlint --secretlintignore .gitignore \"**/*\""
 
 [tasks."test:policy"]
 description = "policy-as-test（tests/policy/）の実行"
+depends = ["build"]
 run = "pnpm exec vitest run tests/policy"
 
 [tasks."check:workflows"]

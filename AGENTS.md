@@ -24,6 +24,7 @@ ramune の開発規範。設計の正本は [docs/design/parallel-execution.md](
 - `packages/hooks/` — Claude Code / Antigravity / Codex CLI 向け PreToolUse hook（`node_modules` 非依存）
 - `packages/mcp-server/` — Streamable HTTP 共有 MCP サーバとグラフ永続化（[ADR 0014](docs/adr/0014-configurable-verification-command.md)）
 - `packages/viewer/` — タスクグラフの読み取り専用ビューア
+- `packages/cli/` — 単一自己完結型 CLI（`ramune` コマンド。[packages/cli/package.json](packages/cli/package.json) / [ADR 0015](docs/adr/0015-unified-cli-distribution.md)）
 
 ## コマンド
 
