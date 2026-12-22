@@ -5,7 +5,7 @@ import path from "node:path";
 // oxlint-disable-next-line import/no-nodejs-modules -- CLI init command
 import process from "node:process";
 import { z } from "zod";
-import { jsonValueSchema, type JsonValue } from "@ramune/graph";
+import { jsonValueSchema, type JsonValue, type VerificationCommand } from "@ramune/graph";
 import { resolveCanonicalRepositoryRoot } from "@ramune/hooks/core";
 import { RAMUNE_CONFIG_RELATIVE_PATH } from "@ramune/mcp-server";
 import { parseInitArgs } from "../args.ts";
@@ -17,6 +17,12 @@ import {
   renderPlannerAgent,
   renderWorkerAgent,
 } from "./init-templates.ts";
+import {
+  buildMuseHookEntry,
+  renderMuseIntegratorAgent,
+  renderMusePlannerAgent,
+  renderMuseWorkerAgent,
+} from "./muse-templates.ts";
 
 const enoentSchema = z.looseObject({ code: z.literal("ENOENT") });
 const jsonObjectSchema = z.record(z.string(), jsonValueSchema);
@@ -79,7 +85,7 @@ async function updateGitignore(root: string): Promise<void> {
   await writeTextFile(filePath, `${prefix}.ramune/\n`);
 }
 
-async function updateMcpJson(root: string, port: number): Promise<void> {
+async function updateMcpJson(root: string): Promise<void> {
   const filePath = path.join(root, ".mcp.json");
   const current = await readJsonObjectOrEmpty(filePath);
   const servers =
@@ -88,20 +94,23 @@ async function updateMcpJson(root: string, port: number): Promise<void> {
     ...current,
     mcpServers: {
       ...servers,
-      ramune: { type: "http", url: `http://localhost:${String(port)}/mcp` },
+      ramune: { type: "stdio", command: "ramune", args: ["mcp"] },
     },
   });
 }
 
-async function updateClaudeSettings(root: string): Promise<void> {
-  const filePath = path.join(root, ".claude/settings.json");
+async function updatePreToolUseHooksFile(filePath: string, replacement: JsonObject): Promise<void> {
   const current = await readJsonObjectOrEmpty(filePath);
   const hooks = current["hooks"] === undefined ? {} : jsonObjectSchema.parse(current["hooks"]);
-  const nextPreTool = replaceRamuneHookEntry(hooks["PreToolUse"], buildClaudeHookEntry());
+  const nextPreTool = replaceRamuneHookEntry(hooks["PreToolUse"], replacement);
   await writeJsonFile(filePath, {
     ...current,
     hooks: { ...hooks, PreToolUse: nextPreTool },
   });
+}
+
+async function updateClaudeSettings(root: string): Promise<void> {
+  await updatePreToolUseHooksFile(path.join(root, ".claude/settings.json"), buildClaudeHookEntry());
 }
 
 async function updateAntigravityHooks(root: string): Promise<void> {
@@ -114,29 +123,18 @@ async function updateAntigravityHooks(root: string): Promise<void> {
 }
 
 async function updateCodexHooks(root: string): Promise<void> {
-  const filePath = path.join(root, ".codex/hooks.json");
-  const current = await readJsonObjectOrEmpty(filePath);
-  const hooks = current["hooks"] === undefined ? {} : jsonObjectSchema.parse(current["hooks"]);
-  const nextPreTool = replaceRamuneHookEntry(hooks["PreToolUse"], buildCodexHookEntry());
-  await writeJsonFile(filePath, {
-    ...current,
-    hooks: { ...hooks, PreToolUse: nextPreTool },
-  });
+  await updatePreToolUseHooksFile(path.join(root, ".codex/hooks.json"), buildCodexHookEntry());
 }
 
-export async function runInitCommand(args: readonly string[]): Promise<void> {
-  const { verificationCommand, port, cwd } = parseInitArgs(args);
-  const root = resolveCanonicalRepositoryRoot(cwd ?? process.cwd());
+async function updateMuseHooks(root: string): Promise<void> {
+  await updatePreToolUseHooksFile(path.join(root, ".muse/hooks.json"), buildMuseHookEntry());
+}
 
+async function writeAgentDefinitions(
+  root: string,
+  verificationCommand: VerificationCommand,
+): Promise<void> {
   await Promise.all([
-    writeJsonFile(path.join(root, RAMUNE_CONFIG_RELATIVE_PATH), {
-      verificationCommand: [...verificationCommand],
-    }),
-    updateGitignore(root),
-    updateMcpJson(root, port),
-    updateClaudeSettings(root),
-    updateAntigravityHooks(root),
-    updateCodexHooks(root),
     writeTextFile(path.join(root, ".claude/agents/planner.md"), renderPlannerAgent()),
     writeTextFile(
       path.join(root, ".claude/agents/worker.md"),
@@ -146,6 +144,33 @@ export async function runInitCommand(args: readonly string[]): Promise<void> {
       path.join(root, ".claude/agents/integrator.md"),
       renderIntegratorAgent(verificationCommand),
     ),
+    writeTextFile(path.join(root, ".agents/agents/planner.md"), renderMusePlannerAgent()),
+    writeTextFile(
+      path.join(root, ".agents/agents/worker.md"),
+      renderMuseWorkerAgent(verificationCommand),
+    ),
+    writeTextFile(
+      path.join(root, ".agents/agents/integrator.md"),
+      renderMuseIntegratorAgent(verificationCommand),
+    ),
+  ]);
+}
+
+export async function runInitCommand(args: readonly string[]): Promise<void> {
+  const { verificationCommand, cwd } = parseInitArgs(args);
+  const root = resolveCanonicalRepositoryRoot(cwd ?? process.cwd());
+
+  await Promise.all([
+    writeJsonFile(path.join(root, RAMUNE_CONFIG_RELATIVE_PATH), {
+      verificationCommand: [...verificationCommand],
+    }),
+    updateGitignore(root),
+    updateMcpJson(root),
+    updateClaudeSettings(root),
+    updateAntigravityHooks(root),
+    updateCodexHooks(root),
+    updateMuseHooks(root),
+    writeAgentDefinitions(root, verificationCommand),
   ]);
 
   process.stdout.write(`Initialized ramune in ${root}\n`);

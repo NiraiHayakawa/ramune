@@ -1,6 +1,6 @@
 # 0015. 単一自己完結型 CLI パッケージ（`@niraihayakawa/ramune`）で配布する
 
-- 状態: 承認済み
+- 状態: 承認済み（サブコマンド構成と init 引数は [ADR 0016](0016-stdio-mcp-proxy-and-muse-harness.md) で一部上書き）
 - 決定日: 2026-12-18
 
 ## 文脈

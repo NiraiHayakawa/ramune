@@ -24,11 +24,12 @@ const OWNER_RELATIVE_PATH = ".ramune/server-owner.json";
 
 const ownerMarkerSchema = z.object({
   pid: z.number(),
+  port: z.number(),
   repositoryRoot: z.string(),
   startedAt: z.string(),
 });
 
-type OwnerMarker = z.infer<typeof ownerMarkerSchema>;
+export type OwnerMarker = z.infer<typeof ownerMarkerSchema>;
 
 /** プロセスが生存しているか（kill(pid, 0) のシグナル無送信確認）。 */
 function isProcessAlive(pid: number): boolean {
@@ -61,17 +62,22 @@ async function readOwnerMarker(ownerFilePath: string): Promise<OwnerMarker | und
   }
 }
 
-function rejectIfOwnedByLiveProcess(
-  repositoryRoot: string,
-  existing: OwnerMarker | undefined,
-): void {
+function ownerMarkerPath(repositoryRoot: string): string {
+  return path.join(repositoryRoot, OWNER_RELATIVE_PATH);
+}
+
+function liveOwnerOrUndefined(existing: OwnerMarker | undefined): OwnerMarker | undefined {
   if (
     existing === undefined ||
     !Number.isSafeInteger(existing.pid) ||
     !isProcessAlive(existing.pid)
   ) {
-    return;
+    return undefined;
   }
+  return existing;
+}
+
+function throwAlreadyOwned(repositoryRoot: string, existing: OwnerMarker): never {
   // 生存マーカーは「別のサーバープロセスが所有中」を意味する。同一 pid の
   // 再入も許さない（fail-closed。正常な再起動では旧プロセスは死んでいるため
   // マーカーの pid も死んでいて、この分岐には到達しない）
@@ -82,38 +88,108 @@ function rejectIfOwnedByLiveProcess(
   );
 }
 
-async function writeOwnerMarker(ownerFilePath: string, repositoryRoot: string): Promise<void> {
+function rejectIfOwnedByLiveProcess(
+  repositoryRoot: string,
+  existing: OwnerMarker | undefined,
+): void {
+  const live = liveOwnerOrUndefined(existing);
+  if (live !== undefined) {
+    throwAlreadyOwned(repositoryRoot, live);
+  }
+}
+
+async function writeOwnerMarkerExclusive(
+  ownerFilePath: string,
+  repositoryRoot: string,
+  port: number,
+): Promise<void> {
   const marker: OwnerMarker = {
     pid: process.pid,
+    port,
     repositoryRoot,
     startedAt: new Date().toISOString(),
   };
   await fs.mkdir(path.dirname(ownerFilePath), { recursive: true });
-  await fs.writeFile(ownerFilePath, `${JSON.stringify(marker, null, 2)}\n`, "utf-8");
+  await fs.writeFile(ownerFilePath, `${JSON.stringify(marker, null, 2)}\n`, {
+    encoding: "utf-8",
+    flag: "wx",
+  });
 }
 
-/**
- * graph 配置パスの所有を検査し、問題なければ自分を所有者としてマークする。
- * 失敗時はマーカーを書かずに投げる（部分適用を残さない）。
- */
-export async function acquireGraphPathOwnership(repositoryRoot: string): Promise<void> {
+async function unlinkIfPresent(filePath: string): Promise<void> {
+  try {
+    await fs.unlink(filePath);
+  } catch (error) {
+    if (!isErrnoException(error) || error.code !== "ENOENT") {
+      throw error;
+    }
+  }
+}
+
+async function reclaimStaleOwnerMarker(
+  ownerFilePath: string,
+  repositoryRoot: string,
+  port: number,
+): Promise<void> {
+  const existing = await readOwnerMarker(ownerFilePath);
+  rejectIfOwnedByLiveProcess(repositoryRoot, existing);
+  await unlinkIfPresent(ownerFilePath);
+  try {
+    await writeOwnerMarkerExclusive(ownerFilePath, repositoryRoot, port);
+  } catch (error) {
+    if (isErrnoException(error) && error.code === "EEXIST") {
+      throw new GraphPathOwnershipError(
+        repositoryRoot,
+        "所有マーカーの取得競合が発生した。複数セッションは同一サーバーへ HTTP 接続すること（ADR 0013）",
+      );
+    }
+    throw error;
+  }
+}
+
+async function claimOwnerMarker(
+  ownerFilePath: string,
+  repositoryRoot: string,
+  port: number,
+): Promise<void> {
+  try {
+    await writeOwnerMarkerExclusive(ownerFilePath, repositoryRoot, port);
+    return;
+  } catch (error) {
+    if (!isErrnoException(error) || error.code !== "EEXIST") {
+      throw error;
+    }
+  }
+  await reclaimStaleOwnerMarker(ownerFilePath, repositoryRoot, port);
+}
+
+export async function assertGitRepositoryRoot(repositoryRoot: string): Promise<void> {
   if (!(await pathExists(path.join(repositoryRoot, ".git")))) {
     throw new GraphPathOwnershipError(
       repositoryRoot,
       "git リポジトリルートではない（.git が無い）。ramune MCP サーバーは canonical リポジトリルートから起動する必要がある",
     );
   }
+}
 
-  const ownerFilePath = path.join(repositoryRoot, OWNER_RELATIVE_PATH);
-  const existing = await readOwnerMarker(ownerFilePath);
-  rejectIfOwnedByLiveProcess(repositoryRoot, existing);
-  await writeOwnerMarker(ownerFilePath, repositoryRoot);
+/** 生存中のサーバー所有マーカーを返す。不在・破損・死亡 pid の場合は undefined。 */
+export async function readLiveGraphOwner(repositoryRoot: string): Promise<OwnerMarker | undefined> {
+  const existing = await readOwnerMarker(ownerMarkerPath(repositoryRoot));
+  return liveOwnerOrUndefined(existing);
+}
+
+export async function acquireGraphPathOwnership(
+  repositoryRoot: string,
+  port: number,
+): Promise<void> {
+  await assertGitRepositoryRoot(repositoryRoot);
+  await claimOwnerMarker(ownerMarkerPath(repositoryRoot), repositoryRoot, port);
 }
 
 /** 終了時に所有マーカーを取り除く。既に無い場合（crash 後の後片付け等）は無視。 */
 export async function releaseGraphPathOwnership(repositoryRoot: string): Promise<void> {
   try {
-    await fs.unlink(path.join(repositoryRoot, OWNER_RELATIVE_PATH));
+    await fs.unlink(ownerMarkerPath(repositoryRoot));
   } catch {
     // 既にマーカーが無い場合（crash 後の後片付け等）は無視してよい。
   }

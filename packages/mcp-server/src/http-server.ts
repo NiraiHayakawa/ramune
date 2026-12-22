@@ -9,17 +9,25 @@
 // oxlint-disable-next-line import/no-nodejs-modules -- main.ts のコメント参照。
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
+import { z } from "zod";
 import { createRamuneServer } from "./server.ts";
 import type { GraphStore } from "./store.ts";
+import { GraphPathOwnershipError } from "./graph-path-ownership-error.ts";
 import { PortBindFailedError } from "./port-bind-failed-error.ts";
-import { acquireGraphPathOwnership, releaseGraphPathOwnership } from "./ownership.ts";
+import {
+  acquireGraphPathOwnership,
+  assertGitRepositoryRoot,
+  readLiveGraphOwner,
+  releaseGraphPathOwnership,
+} from "./ownership.ts";
 
 const INTERNAL_SERVER_ERROR_STATUS = 500;
+const listeningAddressSchema = z.object({ port: z.number() });
 
 export interface StartRamuneHttpServerOptions {
   readonly store: GraphStore;
   readonly repositoryRoot: string;
-  /** 固定ポート。省略（= フォールバック値の暗黙適用）は許さない（fail-fast）。 */
+  /** バインドするポート番号（1-65535 の固定ポート、または OS 割り当てを表す 0）。省略による暗黙フォールバックは許さない。 */
   readonly port: number;
 }
 
@@ -47,7 +55,7 @@ async function handleHttpRequest(
   }
 }
 
-async function listenOrThrow(httpServer: http.Server, port: number): Promise<void> {
+async function listenOrThrow(httpServer: http.Server, port: number): Promise<number> {
   // listen は成功時にコールバック、失敗時に 'error' イベントで通知する Node の
   // 慣習的 API であり、promisify 可能な error-first コールバックの形をしていない。
   // ここだけが Promise への変換点。
@@ -60,9 +68,10 @@ async function listenOrThrow(httpServer: http.Server, port: number): Promise<voi
       resolve();
     });
   });
+  return listeningAddressSchema.parse(httpServer.address()).port;
 }
 
-async function closeQuietly(closeable: { close: () => Promise<void> }): Promise<void> {
+async function closeQuietly(closeable: Pick<RunningRamuneHttpServer, "close">): Promise<void> {
   try {
     await closeable.close();
   } catch {
@@ -96,6 +105,44 @@ async function createConnectedRamuneServer(store: GraphStore): Promise<Connected
   return { server, transport };
 }
 
+async function ensureOwnershipAvailable(repositoryRoot: string): Promise<void> {
+  await assertGitRepositoryRoot(repositoryRoot);
+  const existingOwner = await readLiveGraphOwner(repositoryRoot);
+  if (existingOwner !== undefined) {
+    throw new GraphPathOwnershipError(
+      repositoryRoot,
+      `別のサーバープロセス（pid=${String(existingOwner.pid)}）が既にこの配置パスを所有している。` +
+        "複数セッションは同一サーバーへ HTTP 接続すること（ADR 0013）",
+    );
+  }
+}
+
+async function claimOwnershipOrClose(
+  repositoryRoot: string,
+  boundPort: number,
+  cleanup: () => Promise<void>,
+): Promise<void> {
+  try {
+    await acquireGraphPathOwnership(repositoryRoot, boundPort);
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
+}
+
+async function listenOrCloseServer(
+  httpServer: http.Server,
+  port: number,
+  server: Pick<RunningRamuneHttpServer, "close">,
+): Promise<number> {
+  try {
+    return await listenOrThrow(httpServer, port);
+  } catch (error) {
+    await closeQuietly(server);
+    throw error;
+  }
+}
+
 /**
  * ramune の単一共有 HTTP サーバーを起動する。
  *
@@ -107,28 +154,22 @@ export async function startRamuneHttpServer(
   options: StartRamuneHttpServerOptions,
 ): Promise<RunningRamuneHttpServer> {
   const { store, repositoryRoot, port } = options;
-
-  await acquireGraphPathOwnership(repositoryRoot);
-
+  await ensureOwnershipAvailable(repositoryRoot);
   const { server, transport } = await createConnectedRamuneServer(store);
   const httpServer = http.createServer((request, response) => {
     void handleHttpRequest(transport, request, response);
   });
-
-  try {
-    await listenOrThrow(httpServer, port);
-  } catch (error) {
-    // bind 失敗時は server / transport も閉じてから落ちる（半端な状態を残さない）
+  const closeResources = async () => {
+    await closeQuietly(transport);
     await closeQuietly(server);
-    throw error;
-  }
-
+    await closeHttpServer(httpServer);
+  };
+  const boundPort = await listenOrCloseServer(httpServer, port, server);
+  await claimOwnershipOrClose(repositoryRoot, boundPort, closeResources);
   return {
-    port,
+    port: boundPort,
     close: async () => {
-      await closeQuietly(transport);
-      await closeQuietly(server);
-      await closeHttpServer(httpServer);
+      await closeResources();
       await releaseGraphPathOwnership(repositoryRoot);
     },
   };

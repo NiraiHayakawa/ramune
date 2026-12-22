@@ -2,11 +2,12 @@
   "name": "@ramune/hooks",
   "version": "0.0.0",
   "private": true,
-  "description": "Multi-client PreToolUse hook enforcing ramune task graph permissions across Claude Code, Antigravity, and Codex CLI",
+  "description": "Multi-client PreToolUse hook enforcing ramune task graph permissions across Claude Code, Antigravity, Codex CLI, and Muse Code",
   "bin": {
     "ramune-antigravity-hook": "./src/adapters/antigravity/cli.ts",
     "ramune-claude-hook": "./src/adapters/claude/cli.ts",
-    "ramune-codex-hook": "./src/adapters/codex/cli.ts"
+    "ramune-codex-hook": "./src/adapters/codex/cli.ts",
+    "ramune-muse-hook": "./src/adapters/muse/cli.ts"
   },
   "type": "module",
   "exports": {
@@ -14,7 +15,8 @@
     "./core": "./src/core/index.ts",
     "./claude": "./src/adapters/claude/index.ts",
     "./antigravity": "./src/adapters/antigravity/index.ts",
-    "./codex": "./src/adapters/codex/index.ts"
+    "./codex": "./src/adapters/codex/index.ts",
+    "./muse": "./src/adapters/muse/index.ts"
   },
   "scripts": {
     "test": "vitest run",

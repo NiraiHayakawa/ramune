@@ -12,6 +12,7 @@ import {
   buildAntigravityInput,
   buildClaudeInput,
   buildCodexInput,
+  buildMuseInput,
   resolveAdapterEntrypoint,
   runHookSubprocess,
 } from "./support/runner.ts";
@@ -22,7 +23,8 @@ const INACTIVE_GRAPH = v2GraphJson({ state: "inactive" });
 const hasClaude = fs.existsSync(resolveAdapterEntrypoint("claude"));
 const hasAg = fs.existsSync(resolveAdapterEntrypoint("antigravity"));
 const hasCodex = fs.existsSync(resolveAdapterEntrypoint("codex"));
-const allAdaptersExist = hasClaude && hasAg && hasCodex;
+const hasMuse = fs.existsSync(resolveAdapterEntrypoint("muse"));
+const allAdaptersExist = hasClaude && hasAg && hasCodex && hasMuse;
 
 describe("Tier 3: Session Inactive to Active Transition", () => {
   let parentDir: string;
@@ -242,10 +244,16 @@ describe("Tier 3: Multi-Client Semantic Consistency", () => {
       buildCodexInput({ toolName: "ramune_read_graph" }),
       repoRoot,
     );
+    const museRead = runHookSubprocess(
+      "muse",
+      buildMuseInput({ toolName: "mcp__ramune__ramune_read_graph" }),
+      repoRoot,
+    );
 
     expect(claudeRead.decision).toBe("allow");
     expect(agRead.decision).toBe("allow");
     expect(codexRead.decision).toBe("allow");
+    expect(museRead.decision).toBe("allow");
 
     const claudeEdit = runHookSubprocess(
       "claude",

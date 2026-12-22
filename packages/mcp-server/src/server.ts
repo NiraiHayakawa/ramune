@@ -32,7 +32,12 @@ import { type DomainRejection, isDomainRejection } from "./domain-rejection.ts";
 // tools/call が運ぶ検証前の引数。MCP SDK が持つリクエスト契約から導出する
 // （同じ形を Record<string, unknown> として自前で書き直すと、SDK 側が形を
 // 変えたときに黙ってずれる）。
-type CallToolArguments = NonNullable<CallToolRequest["params"]["arguments"]>;
+export type CallToolArguments = NonNullable<CallToolRequest["params"]["arguments"]>;
+
+export type CallToolForwarder = (
+  toolName: string,
+  rawArguments: CallToolArguments,
+) => Promise<CallToolResult>;
 
 /**
  * ドメインの前提条件違反・不変条件違反・fence / revision の不一致は「入力の形は
@@ -85,7 +90,10 @@ interface RegisteredTool {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: Tool["inputSchema"];
-  readonly call: (store: GraphStore, rawArguments: CallToolArguments) => Promise<CallToolResult>;
+  readonly validateAndCall: (
+    rawArguments: CallToolArguments,
+    invoke: (validatedArguments: CallToolArguments) => Promise<CallToolResult>,
+  ) => Promise<CallToolResult>;
 }
 
 /**
@@ -106,9 +114,15 @@ function toSdkInputSchema(schema: InputSchema): Tool["inputSchema"] {
   return schema as unknown as Tool["inputSchema"];
 }
 
+interface DirectExecutionBinding<Input, Output> {
+  readonly store: GraphStore;
+  readonly handle: (store: GraphStore, input: Input) => Promise<Output>;
+}
+
 function registerTool<Input, Output>(
   ajv: Ajv,
   tool: ToolDefinition<Input, Output>,
+  direct?: DirectExecutionBinding<Input, Output>,
 ): RegisteredTool {
   const validate = ajv.compile<Input>(tool.inputSchema);
 
@@ -116,42 +130,46 @@ function registerTool<Input, Output>(
     name: tool.name,
     description: tool.description,
     inputSchema: toSdkInputSchema(tool.inputSchema),
-    call: async (store, rawArguments) => {
+    validateAndCall: async (rawArguments, invoke) => {
       if (!validate(rawArguments)) {
         throw invalidParams(formatAjvErrors(tool.name, validate.errors));
       }
-      try {
-        return toCallToolResult(JSON.stringify(await tool.handle(store, rawArguments), null, 2));
-      } catch (error) {
-        // throw は任意の値を投げられるため catch した値は unknown。ドメイン拒否の
-        // 判定に unknown をそのまま渡さず、まず Error に絞ってから種別を見る。
-        // Error ですらない値はドメイン拒否ではないので、そのまま再送出される。
-        if (error instanceof Error && isDomainRejection(error)) {
-          return toDomainRejectionResult(error);
+      if (direct !== undefined) {
+        try {
+          return toCallToolResult(
+            JSON.stringify(await direct.handle(direct.store, rawArguments), null, 2),
+          );
+        } catch (error) {
+          if (error instanceof Error && isDomainRejection(error)) {
+            return toDomainRejectionResult(error);
+          }
+          throw error;
         }
-        throw error;
       }
+      return await invoke(rawArguments);
     },
   };
 }
 
 // 13 ツールは設計正本 §8 の表で固定されており、増やさない。
 // ramune_next_node は削除済み（§3。互換エントリも存在しない）。
-function registerTools(ajv: Ajv): readonly RegisteredTool[] {
+function registerTools(ajv: Ajv, store?: GraphStore): readonly RegisteredTool[] {
+  const bind = <Input, Output>(tool: ToolDefinition<Input, Output>): RegisteredTool =>
+    registerTool(ajv, tool, store === undefined ? undefined : { store, handle: tool.handle });
   return [
-    registerTool(ajv, readGraphTool),
-    registerTool(ajv, startTool),
-    registerTool(ajv, claimReadyTool),
-    registerTool(ajv, applyOpsTool),
-    registerTool(ajv, recordResultTool),
-    registerTool(ajv, submitCandidateTool),
-    registerTool(ajv, claimIntegrationTool),
-    registerTool(ajv, advanceIntegrationTool),
-    registerTool(ajv, recordIntegrationOutcomeTool),
-    registerTool(ajv, requestReplanTool),
-    registerTool(ajv, abandonAssignmentTool),
-    registerTool(ajv, resumeTool),
-    registerTool(ajv, endTool),
+    bind(readGraphTool),
+    bind(startTool),
+    bind(claimReadyTool),
+    bind(applyOpsTool),
+    bind(recordResultTool),
+    bind(submitCandidateTool),
+    bind(claimIntegrationTool),
+    bind(advanceIntegrationTool),
+    bind(recordIntegrationOutcomeTool),
+    bind(requestReplanTool),
+    bind(abandonAssignmentTool),
+    bind(resumeTool),
+    bind(endTool),
   ];
 }
 
@@ -170,11 +188,11 @@ export interface CreateRamuneServerOptions {
   readonly store: GraphStore;
 }
 
-// 戻り値の型注釈にも非推奨の Server が出る（下の `new Server(...)` のコメント参照）。
-// oxlint-disable-next-line typescript/no-deprecated -- 上のコメント参照。
-export function createRamuneServer(options: CreateRamuneServerOptions): Server {
-  const { store } = options;
-  const tools = registerTools(new Ajv({ allErrors: true, strict: true }));
+function buildRamuneMcpServer(
+  tools: readonly RegisteredTool[],
+  forwardCallTool: CallToolForwarder,
+  // oxlint-disable-next-line typescript/no-deprecated -- McpServer.registerTool requires StandardSchemaWithJSON, not raw JSON Schema literals
+): Server {
   const toolsByName = new Map(tools.map((tool) => [tool.name, tool] as const));
 
   // McpServer（高レベル API）は入力スキーマを zod からしか受け取れず、「契約 =
@@ -198,8 +216,28 @@ export function createRamuneServer(options: CreateRamuneServerOptions): Server {
 
   server.setRequestHandler("tools/call", async (request): Promise<CallToolResult> => {
     const tool = resolveTool(toolsByName, request.params.name);
-    return await tool.call(store, request.params.arguments ?? {});
+    const rawArguments = request.params.arguments ?? {};
+    return await tool.validateAndCall(
+      rawArguments,
+      async (validatedArguments) => await forwardCallTool(tool.name, validatedArguments),
+    );
   });
 
   return server;
 }
+
+// oxlint-disable-next-line typescript/no-deprecated -- 上のコメント参照。
+export function createRamuneServer(options: CreateRamuneServerOptions): Server {
+  const tools = registerTools(new Ajv({ allErrors: true, strict: true }), options.store);
+  return buildRamuneMcpServer(tools, async (toolName) => {
+    throw new Error(`Direct execution unexpectedly delegated for tool "${toolName}".`);
+  });
+}
+
+// oxlint-disable-next-line typescript/no-deprecated -- buildRamuneMcpServer コメント参照。
+export function createRamuneForwardingServer(forwardCallTool: CallToolForwarder): Server {
+  const tools = registerTools(new Ajv({ allErrors: true, strict: true }));
+  return buildRamuneMcpServer(tools, forwardCallTool);
+}
+
+export type { CallToolResult } from "@modelcontextprotocol/server";

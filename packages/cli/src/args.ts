@@ -21,12 +21,12 @@ export interface CwdOnlyArgs {
 
 export interface InitArgs {
   readonly verificationCommand: VerificationCommand;
-  readonly port: number;
   readonly cwd: string | undefined;
 }
 
 interface MutableFlagState {
   port: number | undefined;
+  ephemeralPort: boolean;
   cwd: string | undefined;
   verifyString: string | undefined;
   readonly verifyArgs: string[];
@@ -69,7 +69,12 @@ const COMMON_HANDLERS: ReadonlyMap<string, FlagHandler> = new Map([
 ]);
 
 const INIT_HANDLERS: ReadonlyMap<string, FlagHandler> = new Map([
-  ...COMMON_HANDLERS,
+  [
+    "--cwd",
+    (state, value) => {
+      state.cwd = value;
+    },
+  ],
   [
     "--verify",
     (state, value) => {
@@ -84,25 +89,82 @@ const INIT_HANDLERS: ReadonlyMap<string, FlagHandler> = new Map([
   ],
 ]);
 
+interface FlagCollectors {
+  readonly valueHandlers: ReadonlyMap<string, FlagHandler>;
+  readonly booleanHandlers: ReadonlyMap<string, (state: MutableFlagState) => void>;
+}
+
+interface FlagCursor {
+  readonly args: readonly string[];
+  readonly index: number;
+}
+
+function applyValueFlag(
+  cursor: FlagCursor,
+  collectors: FlagCollectors,
+  state: MutableFlagState,
+): number {
+  const token = cursor.args[cursor.index];
+  const handler = token === undefined ? undefined : collectors.valueHandlers.get(token);
+  if (token === undefined || handler === undefined) {
+    throw new CliArgumentError(`Unknown argument "${String(token)}".`);
+  }
+  handler(state, readNextValue(cursor.args, cursor.index, token));
+  return cursor.index + 2;
+}
+
+function consumeFlag(
+  cursor: FlagCursor,
+  collectors: FlagCollectors,
+  state: MutableFlagState,
+): number {
+  const token = cursor.args[cursor.index];
+  const booleanHandler = token === undefined ? undefined : collectors.booleanHandlers.get(token);
+  if (booleanHandler !== undefined) {
+    booleanHandler(state);
+    return cursor.index + 1;
+  }
+  return applyValueFlag(cursor, collectors, state);
+}
+
 function collectFlags(
   args: readonly string[],
-  handlers: ReadonlyMap<string, FlagHandler>,
+  valueHandlers: ReadonlyMap<string, FlagHandler>,
+  booleanHandlers: ReadonlyMap<string, (state: MutableFlagState) => void> = new Map(),
 ): MutableFlagState {
   const state: MutableFlagState = {
     port: undefined,
+    ephemeralPort: false,
     cwd: undefined,
     verifyString: undefined,
     verifyArgs: [],
   };
-  for (let index = 0; index < args.length; index += 2) {
-    const token = args[index];
-    const handler = token === undefined ? undefined : handlers.get(token);
-    if (token === undefined || handler === undefined) {
-      throw new CliArgumentError(`Unknown argument "${String(token)}".`);
-    }
-    handler(state, readNextValue(args, index, token));
+  const collectors: FlagCollectors = { valueHandlers, booleanHandlers };
+  let index = 0;
+  while (index < args.length) {
+    index = consumeFlag({ args, index }, collectors, state);
   }
   return state;
+}
+
+const SERVE_BOOLEAN_HANDLERS: ReadonlyMap<string, (state: MutableFlagState) => void> = new Map([
+  [
+    "--ephemeral-port",
+    (state) => {
+      state.ephemeralPort = true;
+    },
+  ],
+]);
+
+export function parseServeArgs(args: readonly string[]): PortAndCwdArgs {
+  const state = collectFlags(args, COMMON_HANDLERS, SERVE_BOOLEAN_HANDLERS);
+  if (state.port !== undefined && state.ephemeralPort) {
+    throw new CliArgumentError("Specify either --port or --ephemeral-port, not both.");
+  }
+  if (state.port === undefined && !state.ephemeralPort) {
+    throw new CliArgumentError("Missing required flag --port <1-65535> or --ephemeral-port.");
+  }
+  return { port: state.ephemeralPort ? 0 : (state.port ?? 0), cwd: state.cwd };
 }
 
 export function parsePortAndCwdArgs(args: readonly string[]): PortAndCwdArgs {
@@ -151,12 +213,8 @@ function resolveVerifyCommand(
 
 export function parseInitArgs(args: readonly string[]): InitArgs {
   const state = collectFlags(args, INIT_HANDLERS);
-  if (state.port === undefined) {
-    throw new CliArgumentError("Missing required flag --port <1-65535>.");
-  }
   return {
     verificationCommand: resolveVerifyCommand(state.verifyString, state.verifyArgs),
-    port: state.port,
     cwd: state.cwd,
   };
 }

@@ -3,7 +3,7 @@ export class RamuneConfigNotFoundError extends Error {
 
   constructor(filePath: string) {
     super(
-      `${filePath} が見つかりません。ramune init --verify "<cmd>" --port <port> を実行して ramune.config.json を作成してください。`,
+      `${filePath} が見つかりません。ramune init --verify "<cmd>" を実行して ramune.config.json を作成してください。`,
     );
     this.name = "RamuneConfigNotFoundError";
     this.filePath = filePath;
