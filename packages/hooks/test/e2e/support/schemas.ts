@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-const ClaudeDenyOutputSchema = z.looseObject({
+const HookSpecificDenySchema = z.looseObject({
   hookSpecificOutput: z.looseObject({
     hookEventName: z.literal("PreToolUse"),
     permissionDecision: z.literal("deny"),
@@ -23,36 +23,45 @@ const AntigravityOutputSchema = z.union([
   z.looseObject({}),
 ]);
 
-const CodexDenySchema = z.looseObject({
-  hookSpecificOutput: z.looseObject({
-    hookEventName: z.literal("PreToolUse"),
-    permissionDecision: z.literal("deny"),
-    permissionDecisionReason: z.string().min(1),
-  }),
-});
-
 export type ParsedResponse =
   | { readonly decision: "allow" }
   | { readonly decision: "deny"; readonly reason: string };
 
-export function parseClaudeResponse(stdout: string): ParsedResponse {
+function decodeHookSpecificJson(trimmed: string, allowEmptyObject: boolean): ParsedResponse {
+  const parsed: unknown = JSON.parse(trimmed);
+  const deny = allowEmptyObject
+    ? HookSpecificDenySchema.safeParse(parsed)
+    : { success: true as const, data: HookSpecificDenySchema.parse(parsed) };
+  if (deny.success) {
+    return {
+      decision: "deny",
+      reason: deny.data.hookSpecificOutput.permissionDecisionReason,
+    };
+  }
+  z.looseObject({}).parse(parsed);
+  return { decision: "allow" };
+}
+
+function parseHookSpecificResponse(
+  stdout: string,
+  clientLabel: string,
+  allowEmptyObject: boolean,
+): ParsedResponse {
   const trimmed = stdout.trim();
   if (trimmed.length === 0) {
     return { decision: "allow" };
   }
-
   try {
-    const parsed: unknown = JSON.parse(trimmed);
-    const validated = ClaudeDenyOutputSchema.parse(parsed);
-    return {
-      decision: "deny",
-      reason: validated.hookSpecificOutput.permissionDecisionReason,
-    };
+    return decodeHookSpecificJson(trimmed, allowEmptyObject);
   } catch (error) {
-    throw new Error(`Claude output did not match allow or deny schema: ${stdout}`, {
+    throw new Error(`${clientLabel} output did not match expected schema: ${stdout}`, {
       cause: error,
     });
   }
+}
+
+export function parseClaudeResponse(stdout: string): ParsedResponse {
+  return parseHookSpecificResponse(stdout, "Claude", false);
 }
 
 function resolveDecisionFromPayload(validated: {
@@ -82,28 +91,10 @@ export function parseAntigravityResponse(stdout: string): ParsedResponse {
   }
 }
 
-function resolveCodexDecision(stdout: string): ParsedResponse {
-  const parsed: unknown = JSON.parse(stdout);
-  const deny = CodexDenySchema.safeParse(parsed);
-  if (deny.success) {
-    return {
-      decision: "deny",
-      reason: deny.data.hookSpecificOutput.permissionDecisionReason,
-    };
-  }
-  z.looseObject({}).parse(parsed);
-  return { decision: "allow" };
+export function parseCodexResponse(stdout: string): ParsedResponse {
+  return parseHookSpecificResponse(stdout, "Codex", true);
 }
 
-export function parseCodexResponse(stdout: string): ParsedResponse {
-  const trimmed = stdout.trim();
-  if (trimmed.length === 0) {
-    return { decision: "allow" };
-  }
-
-  try {
-    return resolveCodexDecision(trimmed);
-  } catch (error) {
-    throw new Error(`Codex output did not match expected schema: ${stdout}`, { cause: error });
-  }
+export function parseMuseResponse(stdout: string): ParsedResponse {
+  return parseHookSpecificResponse(stdout, "Muse", false);
 }

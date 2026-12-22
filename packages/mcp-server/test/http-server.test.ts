@@ -14,10 +14,23 @@ import { verificationCommandSchema } from "@ramune/graph";
 import { GraphStore } from "../src/store.ts";
 import { PortBindFailedError } from "../src/port-bind-failed-error.ts";
 import { GraphPathOwnershipError } from "../src/graph-path-ownership-error.ts";
-import { acquireGraphPathOwnership, releaseGraphPathOwnership } from "../src/ownership.ts";
+import {
+  acquireGraphPathOwnership,
+  readLiveGraphOwner,
+  releaseGraphPathOwnership,
+} from "../src/ownership.ts";
 import { startRamuneHttpServer, type RunningRamuneHttpServer } from "../src/http-server.ts";
 
 const TEST_VERIFY_CMD = verificationCommandSchema.parse(["pnpm", "check"]);
+const TEST_OWNER_PORT = 8642;
+const DEAD_OWNER_PID = 2_147_000_000;
+const OWNER_FILE_RELATIVE_PATH = ".ramune/server-owner.json";
+const ownerMarkerTestSchema = z.object({
+  pid: z.number(),
+  port: z.number(),
+  repositoryRoot: z.string(),
+  startedAt: z.string(),
+});
 
 // net.Server.address() は AddressInfo | string | null を返す（unix socket 経由なら
 // string、listen 前なら null）。ここでは常に TCP の ephemeral port（listen(0, ...)）を
@@ -50,13 +63,13 @@ interface RunningFixture {
   readonly close: () => Promise<void>;
 }
 
-async function startOnFreePort(): Promise<RunningFixture> {
+async function startOnPort(port: number): Promise<RunningFixture> {
   const repositoryRoot = makeRepositoryRoot();
   const store = new GraphStore({ repositoryRoot, verificationCommand: TEST_VERIFY_CMD });
   const running = await startRamuneHttpServer({
     store,
     repositoryRoot,
-    port: await findFreePort(),
+    port,
   });
 
   const client = new Client({ name: "ramune-http-test-client", version: "0.0.0" });
@@ -75,6 +88,10 @@ async function startOnFreePort(): Promise<RunningFixture> {
   };
 }
 
+async function startOnFreePort(): Promise<RunningFixture> {
+  return await startOnPort(await findFreePort());
+}
+
 async function connectSecondClient(port: number): Promise<Client> {
   const client = new Client({ name: "ramune-http-second-session", version: "0.0.0" });
   await client.connect(
@@ -87,6 +104,32 @@ async function startGoalAndReadGraph(client: Client, goal: string) {
   await client.callTool({ name: "ramune_start", arguments: { goal } });
   const result = await client.callTool({ name: "ramune_read_graph", arguments: {} });
   return parseGraphResponse(result);
+}
+
+async function verifySecondClientStart(port: number, goal: string): Promise<void> {
+  const client = await connectSecondClient(port);
+  try {
+    const graph = await startGoalAndReadGraph(client, goal);
+    expect(graph.goal).toBe(goal);
+  } finally {
+    await client.close();
+  }
+}
+
+async function verifyEphemeralOwnerAndClient(localFixture: RunningFixture): Promise<void> {
+  expect(localFixture.running.port).toBeGreaterThan(0);
+  const rawMarker = fs.readFileSync(
+    path.join(localFixture.repositoryRoot, OWNER_FILE_RELATIVE_PATH),
+    "utf-8",
+  );
+  const marker = ownerMarkerTestSchema.parse(JSON.parse(rawMarker));
+  expect(marker).toMatchObject({
+    pid: process.pid,
+    port: localFixture.running.port,
+    repositoryRoot: localFixture.repositoryRoot,
+  });
+  await expect(readLiveGraphOwner(localFixture.repositoryRoot)).resolves.toStrictEqual(marker);
+  await verifySecondClientStart(localFixture.running.port, "ephemeral port 経由");
 }
 
 describe("ramune MCP HTTP サーバー: ツール呼び出し", () => {
@@ -111,6 +154,17 @@ describe("ramune MCP HTTP サーバー: ツール呼び出し", () => {
     } finally {
       await client.close();
     }
+  });
+
+  it("port: 0 で OS 割り当てポートへ bind し、server-owner.json に実ポートを記録する", async () => {
+    expect.hasAssertions();
+    const localFixture = await startOnPort(0);
+    try {
+      await verifyEphemeralOwnerAndClient(localFixture);
+    } finally {
+      await localFixture.close();
+    }
+    await expect(readLiveGraphOwner(localFixture.repositoryRoot)).resolves.toBeUndefined();
   });
 });
 
@@ -143,6 +197,19 @@ describe("ramune MCP HTTP サーバー: port bind 排他", () => {
   });
 });
 
+function writeTestOwner(repositoryRoot: string, pid: number): void {
+  fs.mkdirSync(path.join(repositoryRoot, ".ramune"), { recursive: true });
+  fs.writeFileSync(
+    path.join(repositoryRoot, OWNER_FILE_RELATIVE_PATH),
+    JSON.stringify({
+      pid,
+      port: TEST_OWNER_PORT,
+      repositoryRoot,
+      startedAt: "2026-08-24T00:00:00Z",
+    }),
+  );
+}
+
 describe("graph 配置パスの所有検査（§5 fail-closed）", () => {
   let repositoryRoot: string;
 
@@ -157,7 +224,7 @@ describe("graph 配置パスの所有検査（§5 fail-closed）", () => {
     expect.hasAssertions();
     repositoryRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ramune-not-root-"));
 
-    await expect(acquireGraphPathOwnership(repositoryRoot)).rejects.toThrow(
+    await expect(acquireGraphPathOwnership(repositoryRoot, TEST_OWNER_PORT)).rejects.toThrow(
       GraphPathOwnershipError,
     );
   });
@@ -165,31 +232,18 @@ describe("graph 配置パスの所有検査（§5 fail-closed）", () => {
   it("生きている所有者がいる場合は拒否され、死んでいる場合は引き継げる", async () => {
     expect.hasAssertions();
     repositoryRoot = makeRepositoryRoot();
-
-    // 自分自身（生存プロセス = このテストプロセス）を擬似的な別所有者として記録
-    fs.mkdirSync(path.join(repositoryRoot, ".ramune"), { recursive: true });
-    fs.writeFileSync(
-      path.join(repositoryRoot, ".ramune", "server-owner.json"),
-      JSON.stringify({
-        pid: process.pid,
-        repositoryRoot,
-        startedAt: "2026-08-24T00:00:00Z",
-      }),
-    );
-
-    await expect(acquireGraphPathOwnership(repositoryRoot)).rejects.toThrow(
+    writeTestOwner(repositoryRoot, process.pid);
+    await expect(acquireGraphPathOwnership(repositoryRoot, TEST_OWNER_PORT)).rejects.toThrow(
       GraphPathOwnershipError,
     );
-
-    // 所有者が死んでいれば引き継げる（crash 後の再起動）
-    fs.writeFileSync(
-      path.join(repositoryRoot, ".ramune", "server-owner.json"),
-      JSON.stringify({
-        pid: 2_147_000_000,
-        repositoryRoot,
-        startedAt: "2026-08-24T00:00:00Z",
-      }),
-    );
-    await expect(acquireGraphPathOwnership(repositoryRoot)).resolves.toBeUndefined();
+    await expect(readLiveGraphOwner(repositoryRoot)).resolves.toMatchObject({
+      pid: process.pid,
+      port: TEST_OWNER_PORT,
+    });
+    writeTestOwner(repositoryRoot, DEAD_OWNER_PID);
+    await expect(readLiveGraphOwner(repositoryRoot)).resolves.toBeUndefined();
+    await expect(
+      acquireGraphPathOwnership(repositoryRoot, TEST_OWNER_PORT),
+    ).resolves.toBeUndefined();
   });
 });

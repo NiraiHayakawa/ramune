@@ -1,6 +1,7 @@
 export * as claude from "./claude/index.ts";
 export * as antigravity from "./antigravity/index.ts";
 export * as codex from "./codex/index.ts";
+export * as muse from "./muse/index.ts";
 
 export {
   ClaudeInputParseError,
@@ -37,3 +38,15 @@ export {
   runCodexHook,
   type CodexInput,
 } from "./codex/index.ts";
+
+export {
+  MuseInputParseError,
+  formatMuseAllow,
+  formatMuseDecision,
+  formatMuseDeny,
+  mapMuseToolToAction,
+  parseMuseInput,
+  resolveMuseRole,
+  runMuseHook,
+  type MuseInput,
+} from "./muse/index.ts";

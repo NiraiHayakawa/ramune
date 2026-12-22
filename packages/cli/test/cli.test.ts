@@ -91,6 +91,18 @@ function assertActiveHookDenied(repoDir: string): void {
   });
   expect(denied.status).toBe(0);
   expect(denied.stdout).toContain('"permissionDecision":"deny"');
+
+  const museDenied = runCli(["hook", "muse"], {
+    cwd: repoDir,
+    input: JSON.stringify({
+      hook_event_name: "PreToolUse",
+      tool_name: "write_file",
+      tool_input: {},
+      cwd: repoDir,
+    }),
+  });
+  expect(museDenied.status).toBe(0);
+  expect(museDenied.stdout).toContain('"permissionDecision":"deny"');
 }
 
 async function verifyServeViewerAndHook(
@@ -150,29 +162,26 @@ describe("ramune CLI: init / status", () => {
     expect.hasAssertions();
     const existing = { mcpServers: { other: { type: "http", url: "http://localhost:3000/mcp" } } };
     fs.writeFileSync(path.join(repoDir, ".mcp.json"), JSON.stringify(existing));
-    expect(
-      runCli(["init", "--verify", "pnpm test", "--port", "9642"], { cwd: repoDir }).status,
-    ).toBe(0);
+    expect(runCli(["init", "--verify", "pnpm test"], { cwd: repoDir }).status).toBe(0);
     const mcp = mcpConfigSchema.parse(
       JSON.parse(fs.readFileSync(path.join(repoDir, ".mcp.json"), "utf-8")),
     );
-    expect(Object.keys(mcp.mcpServers)).toStrictEqual(["other", "ramune"]);
+    expect(mcp.mcpServers).toStrictEqual({
+      ...existing.mcpServers,
+      ramune: { type: "stdio", command: "ramune", args: ["mcp"] },
+    });
     expect(fs.readFileSync(path.join(repoDir, ".claude/settings.json"), "utf-8")).toContain(
       '"command": "ramune hook claude"',
     );
     expect(fs.readFileSync(path.join(repoDir, ".claude/agents/integrator.md"), "utf-8")).toContain(
       "Agent,",
     );
-    expect(
-      runCli(["init", "--verify", "pnpm test", "--port", "9642"], { cwd: repoDir }).status,
-    ).toBe(0);
+    expect(runCli(["init", "--verify", "pnpm test"], { cwd: repoDir }).status).toBe(0);
   });
 
   it("status は init 済みの非稼働グラフを報告する", () => {
     expect.hasAssertions();
-    expect(
-      runCli(["init", "--verify", "pnpm test", "--port", "9642"], { cwd: repoDir }).status,
-    ).toBe(0);
+    expect(runCli(["init", "--verify", "pnpm test"], { cwd: repoDir }).status).toBe(0);
     const status = runCli(["status"], { cwd: repoDir });
     expect(status.status).toBe(0);
     expect(status.stdout).toContain("非稼働");
@@ -230,9 +239,7 @@ describe("ramune CLI: serve + viewer + active hook", () => {
     expect.hasAssertions();
     const mcpPort = await findFreePort();
     const viewerPort = await findFreePort();
-    expect(
-      runCli(["init", "--verify", "pnpm test", "--port", String(mcpPort)], { cwd: repoDir }).status,
-    ).toBe(0);
+    expect(runCli(["init", "--verify", "pnpm test"], { cwd: repoDir }).status).toBe(0);
 
     const serveProc = spawn("node", [CLI_ENTRY, "serve", "--port", String(mcpPort)], {
       cwd: repoDir,

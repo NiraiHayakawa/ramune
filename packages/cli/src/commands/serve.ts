@@ -7,7 +7,7 @@ import {
   startRamuneHttpServer,
   type RunningRamuneHttpServer,
 } from "@ramune/mcp-server";
-import { parsePortAndCwdArgs } from "../args.ts";
+import { parseServeArgs } from "../args.ts";
 
 async function shutdown(running: RunningRamuneHttpServer): Promise<void> {
   try {
@@ -18,7 +18,7 @@ async function shutdown(running: RunningRamuneHttpServer): Promise<void> {
 }
 
 export async function runServeCommand(args: readonly string[]): Promise<void> {
-  const { port, cwd } = parsePortAndCwdArgs(args);
+  const { port, cwd } = parseServeArgs(args);
   const repositoryRoot = resolveCanonicalRepositoryRoot(cwd ?? process.cwd());
   const config = await loadRamuneConfig(repositoryRoot);
   const store = new GraphStore({

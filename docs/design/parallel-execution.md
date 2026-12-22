@@ -2,7 +2,7 @@
 
 - 日付: 2026-08-24（同日、敵対的レビューを受けて全面改訂）
 - 状態: 実装済み（全ゲート green。受入証跡は acceptance/ 配下）
-- 決定ログ: [ADR 0010](../../adr/0010-parallel-execution-fenced-assignment.md) / [ADR 0011](../../adr/0011-isolated-worktree-serial-integration.md) / [ADR 0012](../../adr/0012-machine-inserted-conflict-node.md) / [ADR 0013](../../adr/0013-mcp-v2-shared-http-server.md)
+- 決定ログ: [ADR 0009](../adr/0009-parallel-execution-fenced-assignment.md) / [ADR 0010](../adr/0010-isolated-worktree-serial-integration.md) / [ADR 0011](../adr/0011-machine-inserted-conflict-node.md) / [ADR 0012](../adr/0012-mcp-v2-shared-http-server.md) / [ADR 0016](../adr/0016-stdio-mcp-proxy-and-muse-harness.md)
 
 ramune の実行モデルを「Orchestrator が Planner と Worker を交互に逐次起動する」形から、複数 Worker の並列実行へ拡張する。
 本文書が設計の正本であり、ADR は決定と却下案の記録を持つ。
@@ -445,15 +445,14 @@ status union とは別に、graph レベルの invariant として transaction �
 - **判断系**（`ramune_claim_ready` / `ramune_claim_integration` / `ramune_apply_ops` / `ramune_resume`）は `expected_revision` を要求する。mismatch は型付きエラーであり、**自動リトライしない**。呼び出し側がグラフを読み直し、判断からやり直す
 - **完了系**（`ramune_record_result` / `ramune_submit_candidate` / `ramune_record_integration_outcome` 等）は global revision を要求せず、fence の完全一致と状態前提条件だけで競合を判定する。独立な 2 つの Worker の完了報告が revision 競合で片方潰れることを防ぐ
 
-## 5. transport: 単一共有 HTTP サーバ（MCP spec 2026-07-28）
+## 5. transport: 単一共有 HTTP サーバと `ramune mcp` stdio プロキシ（MCP spec 2026-07-28）
 
-決定は [ADR 0013](../../adr/0013-mcp-v2-shared-http-server.md)。
+決定は [ADR 0012](../adr/0012-mcp-v2-shared-http-server.md) と [ADR 0016](../adr/0016-stdio-mcp-proxy-and-muse-harness.md)。
 
-- MCP SDK v2（spec revision 2026-07-28、通称 MCP v2）へ移行し、transport を stdio から Streamable HTTP に変える。spec 2026-07-28 は stateless（session ヘッダ廃止・リクエストが self-contained）であり、複数クライアントが session affinity なしで単一サーバへ接続できる
-- `.mcp.json` の ramune エントリを `type: "http"` にする（同ファイルの blume-docs と同じ形）。これにより「セッションごとにサーバプロセスが spawn される」現行構造がなくなり、複数セッション・複数 worktree が同一サーバ = 同一 writer を共有する
-- **port bind を排他ロックとして使う**。2 個目のサーバは bind に失敗して loudly に死ぬ。加えてサーバは起動時に graph の配置パスを自分の所有として検査し、所有の不一致は fail-closed で拒否する
-- サーバの起動は `mise run mcp:ramune:serve`（`depends = ["install"]` で自分の前提を満たす。ADR 0004 の bootstrap 保証を transport 変更後も維持する）。サーバが起動していないセッションでは ramune ツールが現れず、接続失敗は明確なエラーになる。**サーバの自動 spawn による fallback は作らない**
-- SDK v2 はパッケージ分割（`@modelcontextprotocol/server` 等）を伴う。採用時に公開から 7 日以上経過していることを確認する（絶対規約 10。本設計時点で経過見込みだが、実装着手時に再確認する）
+- MCP SDK v2（spec revision 2026-07-28、通称 MCP v2）の stateless Streamable HTTP サーバを canonical リポジトリあたり 1 プロセスだけ起動する。複数クライアント・複数 worktree が session affinity なしで同一 writer を共有する
+- `.mcp.json` の ramune エントリは `type: "stdio"` の `ramune mcp` とする。`ramune mcp` は起動時にディレクトリ状態を問わず 13 ツールを公開し、ツール呼び出し時に canonical ルート解決と `ramune.config.json` 読込を行う。未初期化・非 Git 環境では既定値フォールバックなしで即座にエラーを返す
+- 共有 HTTP サーバの排他は、`.ramune/server-owner.json`（`pid`, `port`, `repositoryRoot`, `startedAt`）の `wx` 排他作成と `port` bind（`--port <1-65535>` または `--ephemeral-port` の排他必須）で行う。`ramune mcp` は生存マーカー不在時のみ `ramune serve --ephemeral-port --cwd <root>` を detached 起動し、ツール転送に失敗しても自動リトライしない
+- SDK v2 はパッケージ分割（`@modelcontextprotocol/server` 等）を伴う。採用時は公開から 7 日以上経過していることを確認する（絶対規約 10）
 
 ## 6. 実行モデル: 隔離 worktree と直列統合
 
@@ -548,13 +547,14 @@ ready が 0 件であることを完了と解釈しない。
 - `role.ts` に `integrator` を追加する。`.claude/agents/integrator.md`（frontmatter `name: integrator`）を新設し、Worker と同様に Orchestrator から dispatch する
 - `policy.ts` の権限表を §8 の表に合わせて置き換える。`ramune_next_node` の行は削除する（互換エントリを残さない）
 - hook はどの worktree の cwd からでも canonical graph の locator を解決し、解決できなければ fail-closed で拒否する
+- PreToolUse hook は Claude Code / Antigravity / Codex CLI / Muse Code（`ramune hook <client>`）に対応し、共通の実行骨格を `packages/hooks/src/core/` に持つ
 - 「Worker が canonical worktree を書かない」ことの機械強制（cwd 検査 / sandbox）は本設計の範囲外とし、write 並列の解禁前に実測する hard gate（§10）として扱う
 
 ## 10. write 並列解禁前の hard gate
 
 次を実測で確認するまで、並列にするのは `read_only` ノードだけに留める（`repository_change` の並列度は 1 で動かす）。
 
-1. すべての worktree のセッションが同一の ramune HTTP サーバに接続し、二重起動が port bind 失敗で loudly に落ちる（§5）
+1. すべての worktree のセッションが `.ramune/server-owner.json` の `wx` 排他所有と `--port` / `--ephemeral-port` で識別される同一の ramune HTTP サーバに接続し、二重起動が ownership / port bind 失敗で loudly に落ちる（§5）
 2. hook が worktree の cwd からでも canonical graph の locator を解決し、解決できなければ fail-closed で拒否する
 3. Worker が canonical worktree を直接書き換えられない（規範として worker.md に明記し、可能なら sandbox で強制する）
 4. canonical publish が §6.4 の 3 条件検査を全経路で通る（`integrating` 高々 1 件の invariant を含む）

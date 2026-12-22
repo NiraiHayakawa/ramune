@@ -8,11 +8,12 @@ const USAGE_TEXT = [
   "Usage: ramune <command> [options]",
   "",
   "Commands:",
-  "  serve --port <1-65535> [--cwd <dir>]                      Start the shared HTTP MCP server",
+  "  mcp [--cwd <dir>]                                         Run the stdio MCP proxy with auto-started HTTP daemon",
+  "  serve (--port <1-65535> | --ephemeral-port) [--cwd <dir>] Start the shared HTTP MCP server",
   "  status [--cwd <dir>]                                      Print read-only graph status",
   "  viewer --port <1-65535> [--cwd <dir>]                     Serve the read-only graph viewer",
-  "  hook <claude|antigravity|codex>                           Run the PreToolUse policy hook",
-  '  init (--verify "<cmd>" | --verify-arg <arg>...) --port <1-65535> [--cwd <dir>]',
+  "  hook <claude|antigravity|codex|muse>                      Run the PreToolUse policy hook",
+  '  init (--verify "<cmd>" | --verify-arg <arg>...) [--cwd <dir>]',
   "                                                            Initialize ramune files in a git repo",
   "",
   "Options:",
@@ -20,7 +21,7 @@ const USAGE_TEXT = [
   "  -v, --version                                             Show version",
 ].join("\n");
 
-const APP_SUBCOMMANDS = new Set(["serve", "status", "viewer", "init"]);
+const APP_SUBCOMMANDS = new Set(["mcp", "serve", "status", "viewer", "init"]);
 
 function handleTopLevelOption(subcommand: string): boolean {
   if (subcommand === "--help" || subcommand === "-h") {

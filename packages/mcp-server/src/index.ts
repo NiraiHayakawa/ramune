@@ -1,6 +1,14 @@
 // packages/mcp-server の公開面。re-export のみ（packages/README.md「公開面の規約」）。
 
-export { createRamuneServer, type CreateRamuneServerOptions } from "./server.ts";
+export {
+  createRamuneServer,
+  type CallToolArguments,
+  type CallToolForwarder,
+  type CallToolResult,
+  type CreateRamuneServerOptions,
+} from "./server.ts";
+export { startRamuneStdioProxy, type RunningRamuneStdioProxy } from "./stdio-proxy-server.ts";
+export { readLiveGraphOwner, type OwnerMarker } from "./ownership.ts";
 export {
   startRamuneHttpServer,
   type RunningRamuneHttpServer,
